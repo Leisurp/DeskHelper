@@ -31,13 +31,46 @@ func log(_ s: String) { print(s); fflush(stdout) }
 
 // MARK: - Windows
 
-struct Win {
+struct Win: @unchecked Sendable {
     let id: CGWindowID
     let pid: pid_t
     let title: String
     let appName: String
     let icon: NSImage?
     let size: CGSize
+    var minimized = false
+}
+
+struct AppInfo: @unchecked Sendable { let pid: pid_t; let name: String; let icon: NSImage? }
+
+/// Minimised windows of the given apps, found through Accessibility (they aren't on screen,
+/// so the normal window list skips them). Slow-ish, so call it off the main thread.
+func minimizedWindows(of apps: [AppInfo]) -> [Win] {
+    var out: [Win] = []
+    for app in apps {
+        let ax = AXUIElementCreateApplication(app.pid)
+        AXUIElementSetMessagingTimeout(ax, 0.15)   // don't let a frozen app hold everything up
+        var v: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(ax, kAXWindowsAttribute as CFString, &v) == .success,
+              let axWins = v as? [AXUIElement] else { continue }
+        for aw in axWins {
+            var m: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(aw, kAXMinimizedAttribute as CFString, &m) == .success,
+                  (m as? Bool) == true else { continue }
+            var id: CGWindowID = 0
+            guard _AXUIElementGetWindow(aw, &id) == .success, id != 0 else { continue }
+            var t: CFTypeRef?, s: CFTypeRef?
+            AXUIElementCopyAttributeValue(aw, kAXTitleAttribute as CFString, &t)
+            var size = CGSize(width: 800, height: 600)
+            if AXUIElementCopyAttributeValue(aw, kAXSizeAttribute as CFString, &s) == .success, let s {
+                AXValueGetValue(s as! AXValue, .cgSize, &size)
+            }
+            let title = (t as? String) ?? ""
+            out.append(Win(id: id, pid: app.pid, title: title.isEmpty ? app.name : title,
+                           appName: app.name, icon: app.icon, size: size, minimized: true))
+        }
+    }
+    return out
 }
 
 /// On-screen app windows, front to back (most recently used first).
@@ -76,6 +109,7 @@ func focus(_ w: Win) {
         for aw in axWins {
             var wid: CGWindowID = 0
             if _AXUIElementGetWindow(aw, &wid) == .success, wid == w.id {
+                if w.minimized { AXUIElementSetAttributeValue(aw, kAXMinimizedAttribute as CFString, kCFBooleanFalse) }
                 AXUIElementSetAttributeValue(aw, kAXMainAttribute as CFString, kCFBooleanTrue)
                 AXUIElementPerformAction(aw, kAXRaiseAction as CFString)
                 break
@@ -169,18 +203,38 @@ final class Switcher {
 
     // MARK: keys
 
+    private var overlayDue = false
+
     func start(backwards: Bool) {
         wins = currentWindows()
-        guard !wins.isEmpty else { return }
         active = true
+        overlayDue = false
         session += 1
-        sel = wins.count == 1 ? 0 : (backwards ? wins.count - 1 : 1)
+        sel = wins.count <= 1 ? 0 : (backwards ? wins.count - 1 : 1)
         let s = session
         captureAll(session: s)
+        // Minimised windows are found in the background and added to the end of the list.
+        let me = getpid()
+        let apps = NSWorkspace.shared.runningApplications
+            .filter { $0.activationPolicy == .regular && $0.processIdentifier != me }
+            .map { AppInfo(pid: $0.processIdentifier, name: $0.localizedName ?? "", icon: $0.icon) }
+        Task.detached {
+            let mins = minimizedWindows(of: apps)
+            await MainActor.run { Switcher.shared.addMinimized(mins, session: s) }
+        }
         // Like Windows: a quick Cmd+Tab tap just flips to the previous window, no overlay flash.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.13) { [self] in
-            if active && session == s { show() }
+            if active && session == s { overlayDue = true; if !wins.isEmpty { show() } }
         }
+    }
+
+    private func addMinimized(_ mins: [Win], session s: Int) {
+        guard active, session == s else { return }
+        let have = Set(wins.map(\.id))
+        let new = mins.filter { !have.contains($0.id) }
+        guard !new.isEmpty else { return }
+        wins += new
+        if overlayDue { show() }   // redraw with the extra windows (keeps the current selection)
     }
 
     func move(_ delta: Int) {
@@ -215,10 +269,14 @@ final class Switcher {
         panel?.orderOut(nil)
         panel?.contentView = nil
         tiles = []
-        // Forget previews of windows that no longer exist.
-        let live = Set(wins.map(\.id))
-        cache = cache.filter { live.contains($0.key) }
         wins = []
+        // Afterwards, forget previews of windows that have been closed. Minimised windows are
+        // kept, since their last preview is the only one we'll get until they're restored.
+        DispatchQueue.main.async { [self] in
+            let all = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []
+            let live = Set(all.compactMap { $0[kCGWindowNumber as String] as? CGWindowID })
+            cache = cache.filter { live.contains($0.key) }
+        }
     }
 
     // MARK: overlay
@@ -392,6 +450,15 @@ for sig in [SIGTERM, SIGINT, SIGHUP] {
     src.resume()
     signalSources.append(src)
 }
+
+// Only one copy should run. macOS's "Quit & Reopen" (after granting Screen Recording) can start a
+// second copy next to the login agent, so the newest copy closes any older ones, and waits for
+// them to finish so their exit can't switch the normal Cmd+Tab back on after we've taken over.
+let others = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "com.user.wintab")
+    .map(\.processIdentifier).filter { $0 != getpid() }
+for pid in others { kill(pid, SIGTERM) }
+let waitUntil = Date().addingTimeInterval(2)
+while others.contains(where: { kill($0, 0) == 0 }) && Date() < waitUntil { usleep(50_000) }
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)   // no Dock icon, no menu bar

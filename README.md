@@ -40,5 +40,6 @@ This removes the app and brings back the normal macOS Cmd+Tab.
 
 ## Notes
 
-- It shows windows on your current desktop. Minimised windows and windows on other desktops aren't shown.
+- Minimised windows show up too, at the end of the list. Picking one un-minimises it. macOS doesn't draw minimised windows, so they show the last preview WinTab saw (or the app icon if it never saw one).
+- Windows on other desktops aren't shown.
 - Needs macOS 14 or newer.
