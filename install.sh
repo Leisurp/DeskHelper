@@ -1,0 +1,46 @@
+#!/bin/zsh
+# Builds WinTab.app, puts it in ~/Applications, and starts it as a login agent
+# (starts at login, restarts itself if it ever dies).
+set -e
+cd "${0:A:h}"
+LABEL=com.user.wintab
+APP="$HOME/Applications/WinTab.app"
+PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+
+launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
+
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS" "${PLIST:h}"
+swiftc -O -swift-version 5 main.swift -o "$APP/Contents/MacOS/WinTab"
+cat > "$APP/Contents/Info.plist" <<PL
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>$LABEL</string>
+  <key>CFBundleName</key><string>WinTab</string>
+  <key>CFBundleExecutable</key><string>WinTab</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSUIElement</key><true/>
+</dict></plist>
+PL
+codesign --force --sign - "$APP"
+
+cat > "$PLIST" <<PL
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>$LABEL</string>
+  <key>ProgramArguments</key><array><string>$APP/Contents/MacOS/WinTab</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ProcessType</key><string>Interactive</string>
+  <key>StandardOutPath</key><string>$HOME/Library/Logs/wintab.log</string>
+  <key>StandardErrorPath</key><string>$HOME/Library/Logs/wintab.log</string>
+</dict></plist>
+PL
+
+launchctl bootstrap "gui/$(id -u)" "$PLIST"
+echo "Installed and running. Log: ~/Library/Logs/wintab.log"
