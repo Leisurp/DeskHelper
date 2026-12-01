@@ -26,7 +26,14 @@ cat > "$APP/Contents/Info.plist" <<PL
   <key>LSUIElement</key><true/>
 </dict></plist>
 PL
-codesign --force --sign - "$APP"
+# Sign with the fixed certificate from setup-signing.sh if you have it, so macOS keeps the
+# permissions across rebuilds. Otherwise sign ad hoc (permissions must be re-granted per build).
+if security find-certificate -c "WinTab Signing" >/dev/null 2>&1; then
+  codesign --force --sign "WinTab Signing" "$APP"
+else
+  codesign --force --sign - "$APP"
+  echo "Note: signed ad hoc. Run ./setup-signing.sh once to keep permissions across rebuilds."
+fi
 
 cat > "$PLIST" <<PL
 <?xml version="1.0" encoding="UTF-8"?>

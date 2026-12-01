@@ -25,6 +25,8 @@ You need the Swift tools that come with Xcode or the Xcode Command Line Tools. T
 
 This builds the app, puts it in `~/Applications`, and sets it to start at login.
 
+Optional: run `./setup-signing.sh` once first. It makes a private signing certificate on your Mac so every build has the same signature. Without it, macOS forgets WinTab's permissions each time you rebuild.
+
 The first time it runs, macOS will ask for two permissions in System Settings → Privacy & Security:
 
 - **Accessibility**, so it can catch Cmd+Tab
