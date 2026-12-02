@@ -158,7 +158,7 @@ final class Tile: NSView {
         addSubview(label)
 
         setImage(image, fallback: win.icon)
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
                                        owner: self, userInfo: nil))
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -185,6 +185,7 @@ final class Tile: NSView {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseEntered(with event: NSEvent) { onHover?(index) }
+    override func mouseMoved(with event: NSEvent) { onHover?(index) }
     override func mouseDown(with event: NSEvent) { onClick?(index) }
 }
 
@@ -204,11 +205,42 @@ final class Switcher {
     // MARK: keys
 
     private var overlayDue = false
+    // The mouse only picks a window once it has actually moved since Cmd+Tab was pressed,
+    // so a cursor that just happens to be sitting where the switcher pops up does nothing.
+    private var mouseAtOpen = NSPoint.zero
+    private var mouseLive = false
+
+    private func hover(_ i: Int) {
+        if !mouseLive {
+            let p = NSEvent.mouseLocation
+            guard hypot(p.x - mouseAtOpen.x, p.y - mouseAtOpen.y) > 4 else { return }
+            mouseLive = true
+        }
+        select(i)
+    }
+
+    /// Debug: write what the switcher would show to the log (`kill -USR1 <pid>`).
+    func dumpWindows() {
+        let onScreen = currentWindows()
+        let me = getpid()
+        let apps = NSWorkspace.shared.runningApplications
+            .filter { $0.activationPolicy == .regular && $0.processIdentifier != me }
+            .map { AppInfo(pid: $0.processIdentifier, name: $0.localizedName ?? "", icon: nil) }
+        Task.detached {
+            let mins = minimizedWindows(of: apps)
+            await MainActor.run {
+                log("On screen (\(onScreen.count)): " + onScreen.map { "\($0.appName) – \($0.title)" }.joined(separator: " | "))
+                log("Minimised (\(mins.count)): " + mins.map { "\($0.appName) – \($0.title)" }.joined(separator: " | "))
+            }
+        }
+    }
 
     func start(backwards: Bool) {
         wins = currentWindows()
         active = true
         overlayDue = false
+        mouseAtOpen = NSEvent.mouseLocation
+        mouseLive = false
         session += 1
         sel = wins.count <= 1 ? 0 : (backwards ? wins.count - 1 : 1)
         let s = session
@@ -318,7 +350,7 @@ final class Switcher {
             let x = pad + rowOffset + CGFloat(c) * (tileW + gap)
             let y = height - pad - CGFloat(r + 1) * tileH - CGFloat(r) * gap
             let t = Tile(frame: CGRect(x: x, y: y, width: tileW, height: tileH), index: i, win: w, image: cache[w.id])
-            t.onHover = { [weak self] i in self?.select(i) }
+            t.onHover = { [weak self] i in self?.hover(i) }
             t.onClick = { [weak self] i in self?.select(i); self?.commit() }
             bg.addSubview(t)
             return t
@@ -443,6 +475,11 @@ var tap: CFMachPort?
 // Always give the normal Cmd+Tab back when we stop, however we stop.
 atexit { setNativeSwitcher(enabled: true) }
 var signalSources: [DispatchSourceSignal] = []
+let dumpSignal = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
+signal(SIGUSR1, SIG_IGN)
+dumpSignal.setEventHandler { MainActor.assumeIsolated { Switcher.shared.dumpWindows() } }
+dumpSignal.resume()
+
 for sig in [SIGTERM, SIGINT, SIGHUP] {
     signal(sig, SIG_IGN)
     let src = DispatchSource.makeSignalSource(signal: sig, queue: .main)
