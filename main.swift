@@ -171,6 +171,55 @@ func focus(_ w: Win) {
     NSRunningApplication(processIdentifier: w.pid)?.activate()
 }
 
+// MARK: - Recently used windows
+
+/// The order you used windows in, most recent first, like Windows keeps for Alt+Tab.
+/// The stacking order on screen isn't good enough: switching to an app brings all of its windows
+/// forward, which would push the window you came from further down the list.
+@MainActor
+final class Recent {
+    static let shared = Recent()
+    private var order: [CGWindowID] = []
+
+    func touch(_ id: CGWindowID) {
+        order.removeAll { $0 == id }
+        order.insert(id, at: 0)
+        if order.count > 200 { order.removeLast(order.count - 200) }
+    }
+
+    /// Records the window that has the focus in an app (one quick Accessibility call).
+    func touchFocused(of pid: pid_t) {
+        guard pid != getpid() else { return }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.2)
+        if let w = axAttr(app, kAXFocusedWindowAttribute), let id = windowID(w as! AXUIElement) { touch(id) }
+    }
+
+    func touchFrontmost() {
+        if let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier { touchFocused(of: pid) }
+    }
+
+    /// Windows you have used come first, most recent first; the rest follow in stacking order.
+    func sorted(_ wins: [Win]) -> [Win] {
+        let rank = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        return wins.enumerated().sorted { a, b in
+            let ra = rank[a.element.id] ?? Int.max, rb = rank[b.element.id] ?? Int.max
+            return ra != rb ? ra < rb : a.offset < b.offset
+        }.map(\.element)
+    }
+
+    /// Notes the focused window each time you switch apps, however you switch (click, Dock, etc.).
+    func startWatching() {
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
+                                                          object: nil, queue: .main) { n in
+            guard let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+            let pid = app.processIdentifier
+            MainActor.assumeIsolated { Recent.shared.touchFocused(of: pid) }
+        }
+        touchFrontmost()
+    }
+}
+
 // MARK: - Window previews
 
 @MainActor
@@ -432,7 +481,8 @@ final class Switcher {
 
     /// Debug: write what the switcher would show to the log (`kill -USR1 <pid>`).
     func dumpWindows() {
-        let onScreen = currentWindows()
+        Recent.shared.touchFrontmost()
+        let onScreen = Recent.shared.sorted(currentWindows())
         let groups = Groups.shared.current(onScreen: Dictionary(onScreen.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }))
         let apps = otherApps()
         Task.detached {
@@ -478,7 +528,10 @@ final class Switcher {
     }
 
     func start(backwards: Bool) {
-        let wins = currentWindows()
+        // The window you're on now is the most recent one (this also catches a switch between
+        // two windows of the same app, which doesn't count as an app switch).
+        Recent.shared.touchFrontmost()
+        let wins = Recent.shared.sorted(currentWindows())
         items = buildItems(wins)
         reindex()
         active = true
@@ -531,7 +584,10 @@ final class Switcher {
         // A snap group comes back as a whole: raise the windows at the back first, so the one
         // used last ends up in front with the focus.
         for (k, w) in target.members.reversed().enumerated() {
-            DispatchQueue.main.asyncAfter(deadline: .now() + Double(k) * 0.08) { focus(w) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(k) * 0.08) {
+                focus(w)
+                Recent.shared.touch(w.id)
+            }
         }
     }
 
@@ -939,6 +995,7 @@ var tap: CFMachPort?
     // Our tap now owns Cmd+Tab, so switch off the built-in icon-only switcher.
     setNativeSwitcher(enabled: false)
     Snapper.shared.install()
+    Recent.shared.startWatching()
     log("WinTab running")
     return true
 }
