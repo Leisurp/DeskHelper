@@ -1,10 +1,10 @@
 #!/bin/zsh
-# Optional, one time: creates a private, self-signed "WinTab Signing" certificate in your login
+# Optional, one time: creates a private, self-signed "DeskHelper Signing" certificate in your login
 # keychain. install.sh signs with it if it exists, so every build has the same signature and
-# macOS keeps WinTab's Accessibility and Screen Recording permissions across rebuilds.
+# macOS keeps DeskHelper's Accessibility and Screen Recording permissions across rebuilds.
 # (Without it, builds are signed ad hoc and each rebuild needs the permissions granted again.)
 set -e
-NAME="WinTab Signing"
+NAME="DeskHelper Signing"
 if security find-certificate -c "$NAME" >/dev/null 2>&1; then
   echo "\"$NAME\" already exists."; exit 0
 fi
