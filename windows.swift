@@ -10,7 +10,7 @@
 //
 // Idle cost is close to zero: no timers, no polling. It only looks at key and mouse events, and
 // it only takes window screenshots while the switcher or Snap Assist is open.
-// Each feature can be switched off in the menu bar menu (see settings.swift and menu.swift).
+// Each feature can be switched off in the settings panel (see settings.swift and ui.swift).
 
 import AppKit
 import ApplicationServices
@@ -941,7 +941,7 @@ final class SnapAssist {
 
 // MARK: - Keyboard hook
 
-let kTab: Int64 = 48, kEsc: Int64 = 53, kLeft: Int64 = 123, kRight: Int64 = 124, kDown: Int64 = 125, kUp: Int64 = 126
+let kF: Int64 = 3, kTab: Int64 = 48, kEsc: Int64 = 53, kLeft: Int64 = 123, kRight: Int64 = 124, kDown: Int64 = 125, kUp: Int64 = 126
 var tap: CFMachPort?
 
 @MainActor func handle(_ type: CGEventType, _ event: CGEvent) -> Bool {   // true = swallow the event
@@ -951,6 +951,9 @@ var tap: CFMachPort?
     switch type {
     case .keyDown:
         if key == kEsc && SnapAssist.shared.active { SnapAssist.shared.cancel(); return true }
+        if key == kF && Settings.fpsHotkey && flags.contains([.maskControl, .maskAlternate, .maskCommand]) {
+            FPSOverlay.shared.toggle(); return true
+        }
         let cmdOnly = flags.contains(.maskCommand) && !flags.contains(.maskControl) && !flags.contains(.maskAlternate)
         if key == kTab && cmdOnly && Settings.cmdTab {
             SnapAssist.shared.cancel()
@@ -1001,7 +1004,7 @@ var tap: CFMachPort?
     return true
 }
 
-/// Gives Cmd+Tab to WinTab's switcher, or back to the normal macOS one.
+/// Gives Cmd+Tab to DeskHelper's switcher, or back to the normal macOS one.
 @MainActor func applyCmdTabSetting() {
     if !Settings.cmdTab { Switcher.shared.cancel() }
     setNativeSwitcher(enabled: !(Settings.cmdTab && tap != nil))

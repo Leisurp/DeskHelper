@@ -1,10 +1,21 @@
-// All user settings, saved in ~/Library/Preferences/com.user.wintab.plist.
-// The menu (main thread) writes them. The window features read them on the main thread;
-// the mouse features read them on the scroll thread.
+// All user settings, saved in ~/Library/Preferences/com.user.deskhelper.plist.
+// The settings panel (main thread) writes them. The window and display features read them on the
+// main thread; the mouse features read them on the scroll thread.
+// Per-display settings and virtual displays are kept as JSON by displays.swift and virtual.swift.
 
 import Foundation
 
-private let store = UserDefaults.standard
+/// The app was called WinTab before. On the first run as DeskHelper, copy the old settings across.
+private let store: UserDefaults = {
+    let s = UserDefaults.standard
+    if Bundle.main.bundleIdentifier == "com.user.deskhelper", !s.bool(forKey: "migratedFromWinTab") {
+        for (k, v) in s.persistentDomain(forName: "com.user.wintab") ?? [:] where s.object(forKey: k) == nil {
+            s.set(v, forKey: k)
+        }
+        s.set(true, forKey: "migratedFromWinTab")
+    }
+    return s
+}()
 
 enum Smoothness: String, CaseIterable {
     case short, medium, long
@@ -46,7 +57,33 @@ enum ButtonAction: String, CaseIterable {
     }
 }
 
+enum Corner: String, CaseIterable {
+    case topLeft, topRight, bottomLeft, bottomRight
+    var title: String {
+        switch self {
+        case .topLeft: return "Top left"
+        case .topRight: return "Top right"
+        case .bottomLeft: return "Bottom left"
+        case .bottomRight: return "Bottom right"
+        }
+    }
+}
+
+enum FPSSource: String, CaseIterable {
+    case display, frontWindow
+    var title: String { self == .display ? "Everything on the display" : "Front window only" }
+}
+
+enum OverlaySize: String, CaseIterable {
+    case small, medium, large
+    var title: String { rawValue.capitalized }
+    var points: Double {
+        switch self { case .small: return 11; case .medium: return 14; case .large: return 18 }
+    }
+}
+
 private func flag(_ key: String, _ fallback: Bool) -> Bool { store.object(forKey: key) as? Bool ?? fallback }
+private func number(_ key: String, _ fallback: Double) -> Double { store.object(forKey: key) as? Double ?? fallback }
 private func choice<T: RawRepresentable>(_ key: String, _ fallback: T) -> T where T.RawValue == String {
     store.string(forKey: key).flatMap(T.init(rawValue:)) ?? fallback
 }
@@ -83,6 +120,38 @@ enum Settings {
     static var buttonMiddle = choice("buttonMiddle", ButtonAction.none) { didSet { store.set(buttonMiddle.rawValue, forKey: "buttonMiddle") } }
     static var button4 = choice("button4", ButtonAction.none) { didSet { store.set(button4.rawValue, forKey: "button4") } }
     static var button5 = choice("button5", ButtonAction.none) { didSet { store.set(button5.rawValue, forKey: "button5") } }
+
+    // Keyboard keys for displays
+    static var brightnessKeys = flag("brightnessKeys", true) { didSet { store.set(brightnessKeys, forKey: "brightnessKeys") } }
+    static var brightnessKeysAll = flag("brightnessKeysAll", false) { didSet { store.set(brightnessKeysAll, forKey: "brightnessKeysAll") } }
+    static var volumeKeys = flag("volumeKeys", true) { didSet { store.set(volumeKeys, forKey: "volumeKeys") } }
+    static var showOSD = flag("showOSD", true) { didSet { store.set(showOSD, forKey: "showOSD") } }
+    static var fpsHotkey = flag("fpsHotkey", true) { didSet { store.set(fpsHotkey, forKey: "fpsHotkey") } }
+
+    // Displays (all displays)
+    static var syncBrightness = flag("syncBrightness", false) { didSet { store.set(syncBrightness, forKey: "syncBrightness") } }
+    static var keepAwake = flag("keepAwake", false) { didSet { store.set(keepAwake, forKey: "keepAwake") } }
+    static var autoDisconnectBuiltIn = flag("autoDisconnectBuiltIn", false) { didSet { store.set(autoDisconnectBuiltIn, forKey: "autoDisconnectBuiltIn") } }
+    static var showAllModes = flag("showAllModes", false) { didSet { store.set(showAllModes, forKey: "showAllModes") } }
+
+    // FPS overlay
+    static var fpsOverlay = flag("fpsOverlay", false) { didSet { store.set(fpsOverlay, forKey: "fpsOverlay") } }
+    static var fpsShowFPS = flag("fpsShowFPS", true) { didSet { store.set(fpsShowFPS, forKey: "fpsShowFPS") } }
+    static var fpsShowAverage = flag("fpsShowAverage", false) { didSet { store.set(fpsShowAverage, forKey: "fpsShowAverage") } }
+    static var fpsShowLows = flag("fpsShowLows", false) { didSet { store.set(fpsShowLows, forKey: "fpsShowLows") } }
+    static var fpsShowFrameTime = flag("fpsShowFrameTime", false) { didSet { store.set(fpsShowFrameTime, forKey: "fpsShowFrameTime") } }
+    static var fpsShowGraph = flag("fpsShowGraph", false) { didSet { store.set(fpsShowGraph, forKey: "fpsShowGraph") } }
+    static var fpsShowRefresh = flag("fpsShowRefresh", false) { didSet { store.set(fpsShowRefresh, forKey: "fpsShowRefresh") } }
+    static var fpsShowCPU = flag("fpsShowCPU", false) { didSet { store.set(fpsShowCPU, forKey: "fpsShowCPU") } }
+    static var fpsShowGPU = flag("fpsShowGPU", false) { didSet { store.set(fpsShowGPU, forKey: "fpsShowGPU") } }
+    static var fpsShowVRAM = flag("fpsShowVRAM", false) { didSet { store.set(fpsShowVRAM, forKey: "fpsShowVRAM") } }
+    static var fpsShowRAM = flag("fpsShowRAM", false) { didSet { store.set(fpsShowRAM, forKey: "fpsShowRAM") } }
+    static var fpsPosition = choice("fpsPosition", Corner.topRight) { didSet { store.set(fpsPosition.rawValue, forKey: "fpsPosition") } }
+    static var fpsSource = choice("fpsSource", FPSSource.display) { didSet { store.set(fpsSource.rawValue, forKey: "fpsSource") } }
+    static var fpsSize = choice("fpsSize", OverlaySize.medium) { didSet { store.set(fpsSize.rawValue, forKey: "fpsSize") } }
+    static var fpsOpacity = number("fpsOpacity", 0.55) { didSet { store.set(fpsOpacity, forKey: "fpsOpacity") } }
+    /// UUID of the display the overlay measures and sits on. Empty = the main display.
+    static var fpsDisplay = store.string(forKey: "fpsDisplay") ?? "" { didSet { store.set(fpsDisplay, forKey: "fpsDisplay") } }
 
     // Apps where smoothing is off (bundle IDs). Main thread only.
     static var noSmoothApps: [String] = store.stringArray(forKey: "noSmoothApps") ?? [] {

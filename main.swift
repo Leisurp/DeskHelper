@@ -1,17 +1,30 @@
-// WinTab: one small menu bar app that makes a Mac desk feel like a Windows desk.
-//   wintab.swift   - Windows 11 style Cmd+Tab with window previews, and snap layouts.
-//   scroll.swift   - external mouse wheels: reversed, smooth, hold keys, button actions.
-//   actions.swift  - what a mouse button can do.
-//   headset.swift  - audio output follows a SteelSeries Arctis Nova 5 headset. The mic is never changed.
-//   settings.swift - saved settings.
-//   menu.swift     - the menu bar icon and its menu.
-// install.sh builds ~/Applications/WinTab.app and a LaunchAgent that starts it at login and
+// DeskHelper: one small menu bar app for the keyboard, mouse, headset and displays of a Mac desk.
+//   windows.swift    - Windows 11 style Cmd+Tab with window previews, and snap layouts.
+//   scroll.swift     - external mouse wheels: reversed, smooth, hold keys, button actions.
+//   actions.swift    - what a mouse button can do.
+//   headset.swift    - audio output follows a SteelSeries Arctis Nova 5 headset. The mic is never changed.
+//   displays.swift   - resolution, refresh rate, rotation, HDR, colour profile, mirroring, connection.
+//   brightness.swift - native, DDC and software brightness, image adjustments, brightness and volume keys.
+//   ddc.swift        - hardware control of external monitors (DDC/CI).
+//   virtual.swift    - virtual displays and flexible HiDPI scaling.
+//   stream.swift     - picture in picture and streaming a display to another display.
+//   xdr.swift        - extra XDR/HDR brightness.
+//   fps.swift        - FPS overlay with performance data.
+//   settings.swift   - saved settings.
+//   ui.swift         - the menu bar icon and the settings panel.
+// install.sh builds ~/Applications/DeskHelper.app and a LaunchAgent that starts it at login and
 // restarts it if it ever crashes. Idle cost is close to zero.
 
 import AppKit
 
-// `WinTab --restore` just turns the normal macOS Cmd+Tab back on (used by uninstall.sh).
+// `DeskHelper --restore` just turns the normal macOS Cmd+Tab back on (used by uninstall.sh).
 if CommandLine.arguments.contains("--restore") { setNativeSwitcher(enabled: true); exit(0) }
+
+if CommandLine.arguments.contains("--probe") {
+    _ = NSApplication.shared
+    MainActor.assumeIsolated { runProbe() }
+    exit(0)
+}
 
 func log(_ s: String) {
     let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd HH:mm:ss"
@@ -37,7 +50,7 @@ for sig in [SIGTERM, SIGINT, SIGHUP] {
 // Only one copy should run. macOS's "Quit & Reopen" (after granting Screen Recording) can start a
 // second copy next to the login agent, so the newest copy closes any older ones, and waits for
 // them to finish so their exit can't switch the normal Cmd+Tab back on after we've taken over.
-let others = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "com.user.wintab")
+let others = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "com.user.deskhelper")
     .map(\.processIdentifier).filter { $0 != getpid() }
 for pid in others { kill(pid, SIGTERM) }
 let waitUntil = Date().addingTimeInterval(2)
@@ -50,13 +63,25 @@ app.setActivationPolicy(.accessory)   // menu bar icon only: no Dock icon, no ap
 AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary)
 if !CGPreflightScreenCaptureAccess() { CGRequestScreenCaptureAccess() }
 
-// Window features (keyboard hook on the main thread).
-if !MainActor.assumeIsolated({ installTap() }) {
-    log("Window features waiting for Accessibility permission")
+// Keyboard hooks on the main thread: window features, and the brightness and volume keys.
+@MainActor func installKeyHooks() -> Bool {
+    let windows = tap != nil || installTap()
+    return windows && installMediaKeyTap()
+}
+if !MainActor.assumeIsolated({ installKeyHooks() }) {
+    log("Keyboard features waiting for Accessibility permission")
     // Check every few seconds until permission is granted, then stop checking.
     Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { t in
-        MainActor.assumeIsolated { if installTap() { t.invalidate() } }
+        MainActor.assumeIsolated { if installKeyHooks() { t.invalidate() } }
     }
+}
+
+// Display features.
+MainActor.assumeIsolated {
+    Displays.shared.start()
+    Brightness.shared.start()
+    VirtualDisplays.shared.start()
+    FPSOverlay.shared.apply()
 }
 
 // Mouse features (their own thread) and headset switching.
@@ -73,5 +98,5 @@ RunLoop.main.add(pollTimer, forMode: .common)
 pollTimer.fire()
 
 let menuController = MainActor.assumeIsolated { MenuController() }
-log("WinTab running")
+log("DeskHelper running")
 app.run()
