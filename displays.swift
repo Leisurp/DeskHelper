@@ -105,6 +105,17 @@ func allModes(_ id: CGDirectDisplayID) -> [(Mode, CGDisplayMode)] {
 
 // MARK: - Per-display settings
 
+enum BrightnessControl: String, Codable, CaseIterable {
+    case automatic, hardware, software
+    var title: String {
+        switch self {
+        case .automatic: return "Automatic"
+        case .hardware: return "Hardware (DDC or native)"
+        case .software: return "Software"
+        }
+    }
+}
+
 enum DimMethod: String, Codable, CaseIterable {
     case colorTable, overlay
     var title: String { self == .colorTable ? "Colour table (gamma)" : "Overlay (dark layer)" }
@@ -123,6 +134,7 @@ struct DisplayPrefs: Codable, Equatable {
     var protectMode: ModeSpec?
     var protectRotation: Int?
     var flexibleHiDPI = false
+    var control: BrightnessControl?   // nil = automatic (optional, so older saved settings still load)
     var neutral: Bool { software >= 0.999 && abs(contrast - 1) < 0.001 && abs(temperature) < 0.001 && abs(gamma - 1) < 0.001 }
 }
 

@@ -52,9 +52,14 @@ final class Brightness {
 
     enum Method: String { case native = "Native", ddc = "DDC", software = "Software" }
 
+    /// Automatic: native, then DDC if the monitor reports its values, else software.
+    /// A monitor that takes DDC commands without answering may ignore them, so it only uses
+    /// DDC when the user picks "Hardware (DDC)".
     func method(_ id: CGDirectDisplayID) -> Method {
+        let choice = Prefs[displayUUID(id)].control ?? .automatic
+        if choice == .software { return .software }
         if Self.nativeSupported(id) { return .native }
-        if DDC.shared.available(id) { return .ddc }
+        if DDC.shared.available(id) && (choice == .hardware || !DDC.shared.isWriteOnly(id)) { return .ddc }
         return .software
     }
 

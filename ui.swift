@@ -389,6 +389,14 @@ struct BrightnessSection: View {
             }
             Toggle("Dim below the hardware minimum", isOn: bind({ Prefs[d.uuid].combined }, { v in Brightness.shared.update(d.id) { $0.combined = v } }))
                 .disabled(b.method(d.id) == .software)
+            Picker("Brightness control", selection: bind({ Prefs[d.uuid].control ?? .automatic }, { v in
+                Brightness.shared.update(d.id) { $0.control = v == .automatic ? nil : v; $0.software = 1 }
+            })) {
+                ForEach(BrightnessControl.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            if DDC.shared.isWriteOnly(d.id) {
+                Note("This monitor takes DDC commands but does not report its values, so Automatic uses software brightness. Pick Hardware if the monitor obeys DDC.")
+            }
             Picker("Software dimming", selection: bind({ Prefs[d.uuid].dimMethod }, { v in Brightness.shared.update(d.id) { $0.dimMethod = v } })) {
                 ForEach(DimMethod.allCases, id: \.self) { Text($0.title).tag($0) }
             }
