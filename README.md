@@ -70,7 +70,7 @@ Make displays that only exist in macOS, from 1080p to 5K, ultrawide, 4:3 and por
 
 The overlay shows the number of **new pictures the display really shows each second**, from any source: a game, a video, a virtual machine in Parallels, VMware or UTM, a remote desktop or a browser. It does not need anything inside the game or the VM.
 
-How it works: DeskHelper asks macOS's screen capture system for a tiny copy of the display. macOS sends a frame with "changed areas" only when the picture on screen really changed, and marks the time it was shown. DeskHelper counts those frames.
+How it works: DeskHelper asks macOS's screen capture system for a small copy of the display many times a second, and compares each copy with the one before. Only a copy that differs is a new picture. DeskHelper counts the new pictures. `DeskHelper --probe --fps-test` checks this with a test window that changes 0, 30 and 60 times a second.
 
 - It can't go above the display's refresh rate, because that is the most new pictures a display can show. A game that renders 300 frames per second on a 144 Hz display shows 144.
 - **Everything on the display** counts a change anywhere on that display. **Front window only** counts only the window in front, so a clock or chat window elsewhere does not add frames.

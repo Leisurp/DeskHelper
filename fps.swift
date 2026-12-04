@@ -1,9 +1,10 @@
 // FPS overlay: the true frame rate of whatever is on a display, with optional performance data.
 //
 // How the frame rate is measured: DeskHelper asks macOS's screen capture system (ScreenCaptureKit)
-// for a tiny copy of the display at up to the display's refresh rate. macOS only sends a new
-// frame when the picture on screen has really changed, and marks it with the time it was shown.
-// Counting those frames gives the number of new pictures the display showed each second, from
+// for a small copy of the display at up to twice the display's refresh rate, and compares each
+// copy with the one before (a checksum of the pixels). Only a copy that differs is a new picture.
+// macOS marks each copy with the time it was shown. Counting the new pictures gives the number
+// of new pictures the display showed each second, from
 // any source: a game, a video, a virtual machine (Parallels, VMware, UTM), a remote desktop or
 // a browser. It does not need anything inside the game or the VM.
 //
@@ -30,6 +31,7 @@ final class FrameCounter: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
     private var times: [Double] = []        // display times of recent frames, in seconds
     private var startTime = 0.0
     private var total = 0
+    private var lastSum: UInt64 = 0
     private var stream: SCStream?
     private let queue = DispatchQueue(label: "deskhelper.fps", qos: .userInteractive)
     private var timebase: Double = {
@@ -53,9 +55,9 @@ final class FrameCounter: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
                     filter = SCContentFilter(display: scd, excludingApplications: me, exceptingWindows: [])
                 }
                 let cfg = SCStreamConfiguration()
-                // A tiny picture is enough: we only need to know when a new frame is shown.
-                cfg.width = 64
-                cfg.height = 36
+                // A small picture is enough: we only need to know when the picture changes.
+                cfg.width = 192
+                cfg.height = 108
                 let hz = max(CGDisplayCopyDisplayMode(display)?.refreshRate ?? 0, Double(NSScreen.screens.map(\.maximumFramesPerSecond).max() ?? 60))
                 cfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(hz, 60) * 2))
                 cfg.queueDepth = 8
@@ -78,7 +80,8 @@ final class FrameCounter: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
             guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true),
                   let w = content.windows.first(where: { $0.windowID == CGWindowID(number) }) else { return }
             let cfg = SCStreamConfiguration()
-            cfg.width = 64; cfg.height = 36
+            cfg.width = 192; cfg.height = 108
+            cfg.pixelFormat = kCVPixelFormatType_32BGRA
             cfg.minimumFrameInterval = CMTime(value: 1, timescale: 240)
             cfg.queueDepth = 8
             let s = SCStream(filter: SCContentFilter(desktopIndependentWindow: w), configuration: cfg, delegate: self)
@@ -105,9 +108,10 @@ final class FrameCounter: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         guard type == .screen,
               let a = CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
               let info = a.first, (info[.status] as? Int) == SCFrameStatus.complete.rawValue else { return }
-        // macOS can send a "complete" frame even when nothing changed. Only frames with changed
-        // areas ("dirty rects") are new pictures on the screen.
-        guard let dirty = info[.dirtyRects] as? [Any], !dirty.isEmpty else { return }
+        // macOS can send a "complete" frame (with "changed areas") even when nothing changed.
+        // So compare the pictures: only a frame that differs from the one before is a new picture.
+        guard let pb = sb.imageBuffer, let sum = checksum(pb), sum != lastSum else { return }
+        lastSum = sum
         let t = (info[.displayTime] as? UInt64).map { Double($0) * timebase } ?? now()
         lock.lock()
         times.append(t)
@@ -115,6 +119,20 @@ final class FrameCounter: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         let cutoff = t - 10
         if let i = times.firstIndex(where: { $0 >= cutoff }), i > 0 { times.removeFirst(i) }
         lock.unlock()
+    }
+
+    /// A fast checksum (FNV-1a) of the frame's pixels.
+    private func checksum(_ pb: CVPixelBuffer) -> UInt64? {
+        CVPixelBufferLockBaseAddress(pb, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(pb) else { return nil }
+        let rowBytes = CVPixelBufferGetBytesPerRow(pb), h = CVPixelBufferGetHeight(pb), w = CVPixelBufferGetWidth(pb)
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        for y in 0..<h {
+            let row = base.advanced(by: y * rowBytes).assumingMemoryBound(to: UInt64.self)
+            for x in 0..<(w * 4 / 8) { hash = (hash ^ row[x]) &* 0x100_0000_01b3 }
+        }
+        return hash
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
