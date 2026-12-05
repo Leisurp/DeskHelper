@@ -9,7 +9,7 @@ A small Mac menu bar app for the keyboard, mouse, headset and displays of a Mac 
 - **Display control** (the features of BetterDisplay that most people use): brightness for every display, DDC monitor control, resolutions and HiDPI, refresh rate, rotation, HDR, colour profiles, virtual displays, picture in picture, streaming, XDR extra brightness, disconnecting displays and more.
 - **FPS overlay.** The true frame rate of anything on screen (games, video, VMs), with optional average, 1% lows, frame time, a graph, CPU, GPU, GPU memory and RAM.
 
-It lives in the menu bar (a mouse, keyboard, headset and display icon). Click the icon to open the settings panel. The tabs at the top are **Keyboard**, **Mouse**, **Headset** and **Display**.
+It lives in the menu bar (a mouse, keyboard, headset and display icon). Click the icon to open the settings panel: a dark dashboard of cards with big values, chips and pill buttons. A click outside the panel or **Esc** closes it. The tabs at the top are **Keyboard**, **Mouse**, **Headset** and **Display**.
 
 ## Keyboard tab
 
@@ -119,6 +119,7 @@ It's a few Swift files using the built-in macOS frameworks (AppKit, SwiftUI, Scr
 | `fps.swift` | FPS overlay and performance data |
 | `settings.swift` | Saved settings |
 | `ui.swift` | Menu bar icon and settings panel |
+| `theme.swift` | The look of the settings panel: cards, chips, pills, sliders |
 | `probe.swift` | The `--probe` check |
 | `bridge.h` | Declarations for macOS's virtual display classes |
 
