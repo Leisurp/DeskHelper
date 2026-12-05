@@ -153,6 +153,9 @@ enum Settings {
     /// UUID of the display the overlay measures and sits on. Empty = the main display.
     static var fpsDisplay = store.string(forKey: "fpsDisplay") ?? "" { didSet { store.set(fpsDisplay, forKey: "fpsDisplay") } }
 
+    // Settings panel: false = the dark dashboard (the default), true = the classic macOS forms.
+    static var classicPanel = flag("classicPanel", false) { didSet { store.set(classicPanel, forKey: "classicPanel") } }
+
     // Apps where smoothing is off (bundle IDs). Main thread only.
     static var noSmoothApps: [String] = store.stringArray(forKey: "noSmoothApps") ?? [] {
         didSet { store.set(noSmoothApps, forKey: "noSmoothApps"); updateFrontApp() }

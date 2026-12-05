@@ -1,6 +1,7 @@
 // The menu bar icon and its settings panel.
 //
 // Click the icon to open the panel: a dark dashboard of cards (the parts are in theme.swift).
+// The "Classic look" switch at the bottom changes to the standard macOS forms (classicui.swift).
 // Tabs at the top: Keyboard, Mouse, Headset and Display. The Display tab has its own pages:
 // one display, all displays, virtual displays, FPS overlay.
 // Settings are plain static values (settings.swift), so every change calls UIModel.bump()
@@ -165,14 +166,25 @@ final class DashboardPanel: NSPanel {
 @MainActor
 final class MenuController: NSObject {
     static let width: CGFloat = 420
+    /// The one controller, so the "Classic look" switch in either panel can change the look.
+    private(set) static weak var shared: MenuController?
     let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private var panel: DashboardPanel?
+    private lazy var popover: NSPopover = {
+        let p = NSPopover()
+        p.behavior = .transient
+        p.animates = false
+        p.contentViewController = NSHostingController(rootView: ClassicRootView())
+        p.contentSize = NSSize(width: 440, height: 640)
+        return p
+    }()
     private var contentHeight: CGFloat = 640
     private var clickMonitor: Any?
     private var refreshTimer: Timer?
 
     override init() {
         super.init()
+        Self.shared = self
         statusItem.button?.image = statusIcon()
         statusItem.button?.toolTip = "DeskHelper"
         statusItem.button?.target = self
@@ -229,13 +241,27 @@ final class MenuController: NSObject {
     }
 
     @objc func toggle() {
-        if panel?.isVisible == true { close() } else { open() }
+        if panel?.isVisible == true || popover.isShown { close() } else { open() }
+    }
+
+    /// Switches between the dark dashboard and the classic look, and opens the new one.
+    func setClassic(_ on: Bool) {
+        guard on != Settings.classicPanel else { return }
+        close()
+        Settings.classicPanel = on
+        DispatchQueue.main.async { self.open() } // after the old panel has gone
     }
 
     private func open() {
         let m = UIModel.shared
         if !Displays.shared.list.contains(where: { $0.id == m.selected }) { m.selected = CGMainDisplayID() }
         m.bump()
+        if Settings.classicPanel {
+            guard let b = statusItem.button else { return }
+            popover.show(relativeTo: b.bounds, of: b, preferredEdge: .minY)
+            popover.contentViewController?.view.window?.makeKey()
+            return
+        }
         if panel == nil { panel = makePanel() }
         place()
         panel?.makeKeyAndOrderFront(nil)
@@ -253,6 +279,7 @@ final class MenuController: NSObject {
     }
 
     private func close() {
+        if popover.isShown { popover.performClose(nil) }
         panel?.orderOut(nil)
         statusItem.button?.highlight(false)
         if let m = clickMonitor { NSEvent.removeMonitor(m) }
@@ -381,11 +408,12 @@ struct Footer: View {
             }
             Divider().overlay(Theme.faint).padding(.vertical, 4)
             HStack {
-                Text("Starts again at login").font(Theme.small).foregroundStyle(Theme.dim)
+                ToggleChip(text: "Classic look", isOn: Binding(get: { false }, set: { MenuController.shared?.setClassic($0) }), color: Theme.dim)
+                    .help("Use the standard macOS look for this panel")
                 Spacer()
                 Button("Quit DeskHelper") { NSApp.terminate(nil) }
                     .buttonStyle(PillStyle(selected: false)).fixedSize()
-                    .help("Stops DeskHelper until your next login")
+                    .help("Stops DeskHelper until your next login. It starts again at login.")
             }
         }
     }

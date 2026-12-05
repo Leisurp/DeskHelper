@@ -13,6 +13,7 @@
 //   settings.swift   - saved settings.
 //   ui.swift         - the menu bar icon and the settings panel.
 //   theme.swift      - the look of the settings panel (cards, chips, pills, sliders).
+//   classicui.swift  - the classic look of the settings panel (standard macOS forms).
 // install.sh builds ~/Applications/DeskHelper.app and a LaunchAgent that starts it at login and
 // restarts it if it ever crashes. Idle cost is close to zero.
 
